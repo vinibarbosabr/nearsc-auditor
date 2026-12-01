@@ -30,6 +30,12 @@ pub struct FileContext {
     /// check directly or through a chain, per `rules::guard`). Rules credit
     /// a body calling one of these as guarded; see `rules::guard`.
     pub guard_helpers: Vec<String>,
+    /// Same-crate payout helpers: names from the crate's payout index
+    /// (`rules::guard`), functions that bind
+    /// `env::predecessor_account_id()` to a local and transfer to that
+    /// binding. NS012 credits a `withdraw_*` body calling one of these
+    /// as paying the caller's own account; see `rules::guard`.
+    pub payout_helpers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -215,6 +221,7 @@ fn scan_with(
             .flat_map(|(_, _, ast)| crate::rules::guard::fn_tables(ast))
             .collect();
         let index = crate::rules::guard::guard_index(&tables);
+        let payouts = crate::rules::guard::payout_index(&tables);
 
         for (path, source, ast) in &parsed {
             let context = FileContext {
@@ -223,6 +230,7 @@ fn scan_with(
                 ast: ast.clone(),
                 abi: crate::abi::AbiIndex::build(ast),
                 guard_helpers: index.clone(),
+                payout_helpers: payouts.clone(),
             };
             findings.extend(check(&context));
         }

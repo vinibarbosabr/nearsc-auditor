@@ -14,6 +14,14 @@
 //! `only_`) enter the published index, so a flagged body is still credited
 //! only through a guard-sounding helper call.
 //!
+//! v0.2.0 also publishes a payout index: crate functions that bind
+//! `env::predecessor_account_id()` to a local and transfer to that
+//! binding pay the caller's own account, so NS012 credits a
+//! `withdraw_*` body routing its payout through one (the LiNEAR
+//! `withdraw_all` class, issue #83). Same conservatism: a name is
+//! indexed only when every same-named function of the crate passes the
+//! payout probe.
+//!
 //! Safety bar (docs/FALSE-POSITIVES.md): credit is transitive closure of the
 //! base probe, which requires a source-visible `predecessor_account_id`
 //! compared against `current_account_id` or contract state. Delete the leaf
@@ -34,6 +42,10 @@ pub(crate) struct FnTable {
     /// The base probe (`body_has_guard_with(block, &[])`): the body itself
     /// performs a caller check.
     pub base_passes: bool,
+    /// The payout probe: the body binds `env::predecessor_account_id()`
+    /// to a local and transfers to that binding, so a payout routed
+    /// through it pays the caller's own account.
+    pub payout_bound: bool,
     /// Names this body calls (methods on `self` and free calls, one level;
     /// the fixpoint makes this transitive).
     pub callees: Vec<String>,
@@ -60,6 +72,7 @@ pub(crate) fn fn_tables(ast: &syn::File) -> Vec<FnTable> {
             self.tables.push(FnTable {
                 name: ident.to_string(),
                 base_passes: body_has_guard_with(block, &[]),
+                payout_bound: body_binds_predecessor_payout(block),
                 callees,
             });
         }
@@ -130,6 +143,34 @@ pub(crate) fn guard_index(tables: &[FnTable]) -> Vec<String> {
     out
 }
 
+/// Crate-scoped payout index: names whose every same-named function of
+/// the crate binds `env::predecessor_account_id()` to a local and
+/// transfers to that binding. A flagged `withdraw_*` body calling one
+/// pays the caller's own account, so the NS012 authorization premise
+/// does not apply (the LiNEAR `withdraw_all` class, issue #83).
+///
+/// No fixpoint: the credit is one level deep, the flagged body calling
+/// the payout helper directly. Chains through non-payout intermediates
+/// stay flagged until a campaign shows the shape; the shallower index
+/// is the conservative choice.
+pub(crate) fn payout_index(tables: &[FnTable]) -> Vec<String> {
+    let mut passes: HashMap<&str, bool> = HashMap::new();
+    for table in tables {
+        passes
+            .entry(table.name.as_str())
+            .and_modify(|ok| *ok = *ok && table.payout_bound)
+            .or_insert(table.payout_bound);
+    }
+    let mut out: Vec<String> = passes
+        .into_iter()
+        .filter(|(name, ok)| *ok && !name.is_empty())
+        .map(|(name, _)| name.to_string())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Recognize a manual "only the contract itself may call this" guard.
 ///
 /// Matches a body that mentions both `predecessor_account_id` and
@@ -159,6 +200,117 @@ pub fn body_has_guard_with(block: &syn::Block, helper_guards: &[String]) -> bool
         || visitor
             .self_helper
             .is_some_and(|name| helper_guards.contains(&name))
+}
+
+/// One-level callee names of a body: `self.<name>(...)` methods and
+/// `<path>::<name>(...)` / bare `<name>(...)` free calls (last segment),
+/// macro tokens included. The NS012 payout credit uses this to detect a
+/// call into the crate payout index.
+pub(crate) fn body_callee_names(block: &syn::Block) -> Vec<String> {
+    let mut callees = CalleeVisitor::default();
+    callees.visit_block(block);
+    callees.record_macro_tokens(block);
+    callees.names
+}
+
+/// A payout bound to the caller's own account: the body binds
+/// `env::predecessor_account_id()` to a local and transfers to that
+/// binding. Recognized transfer shapes: `<binding>.transfer(..)` and
+/// `Promise::new(<binding>).transfer(..)` (the LiNEAR
+/// `internal_withdraw` shape). This is the provable pair the NS012
+/// `withdraw_*` relaxation credits; without it the payout stays a
+/// finding.
+pub(crate) fn body_binds_predecessor_payout(block: &syn::Block) -> bool {
+    #[derive(Default)]
+    struct PayoutProbe {
+        bound: Vec<String>,
+        pays_bound: bool,
+    }
+
+    impl PayoutProbe {
+        /// Is the expression a read of the predecessor account
+        /// (`env::predecessor_account_id()` or `env.predecessor_account_id()`)?
+        fn is_predecessor_read(expr: &Expr) -> bool {
+            match expr {
+                Expr::Call(call) => {
+                    let Expr::Path(path) = &*call.func else {
+                        return false;
+                    };
+                    path.path
+                        .segments
+                        .last()
+                        .is_some_and(|segment| segment.ident == "predecessor_account_id")
+                }
+                Expr::MethodCall(call) => call.method == "predecessor_account_id",
+                _ => false,
+            }
+        }
+
+        /// The local a `Promise::new(<expr>)` target resolves to when the
+        /// target is a simple binding.
+        fn promise_new_target(expr: &Expr) -> Option<String> {
+            let Expr::Call(call) = expr else {
+                return None;
+            };
+            let Expr::Path(path) = &*call.func else {
+                return None;
+            };
+            if path.path.segments.len() != 2 || path.path.segments[0].ident != "Promise" {
+                return None;
+            }
+            if path.path.segments[1].ident != "new" || call.args.len() != 1 {
+                return None;
+            }
+            simple_binding(&call.args[0])
+        }
+    }
+
+    /// A bare local name (`account_id`): a one-segment path, not a field
+    /// or a call.
+    fn simple_binding(expr: &Expr) -> Option<String> {
+        let Expr::Path(path) = expr else {
+            return None;
+        };
+        if path.path.segments.len() != 1 {
+            return None;
+        }
+        Some(path.path.segments[0].ident.to_string())
+    }
+
+    impl<'ast> Visit<'ast> for PayoutProbe {
+        fn visit_local(&mut self, local: &'ast syn::Local) {
+            if let Some(init) = &local.init {
+                if Self::is_predecessor_read(&init.expr) {
+                    if let syn::Pat::Ident(pat) = &local.pat {
+                        self.bound.push(pat.ident.to_string());
+                    }
+                }
+            }
+            syn::visit::visit_local(self, local);
+        }
+
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            if call.method == "transfer" {
+                // `Promise::new(<binding>).transfer(..)`.
+                if let Some(target) = PayoutProbe::promise_new_target(&call.receiver) {
+                    if self.bound.contains(&target) {
+                        self.pays_bound = true;
+                    }
+                }
+                // `<binding>.transfer(..)`.
+                if let Some(target) = simple_binding(&call.receiver) {
+                    if self.bound.contains(&target) {
+                        self.pays_bound = true;
+                    }
+                }
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+
+    let mut probe = PayoutProbe::default();
+    probe.visit_block(block);
+    probe.pays_bound
 }
 
 /// Method names whose call reads the authorization identity from state:
@@ -718,6 +870,28 @@ mod tests {
         };
         let index = guard_index(&fn_tables(&file));
         assert!(index.is_empty(), "broken chain must not credit: {index:?}");
+    }
+
+    #[test]
+    fn predecessor_bound_payout_is_detected() {
+        // The LiNEAR `internal_withdraw` shape: bind the predecessor,
+        // transfer to the binding.
+        let block: syn::Block = parse_quote!({
+            let account_id = env::predecessor_account_id();
+            Promise::new(account_id).transfer(amount);
+        });
+        assert!(super::body_binds_predecessor_payout(&block));
+    }
+
+    #[test]
+    fn payout_to_a_non_binding_is_not_credited() {
+        // Negative: the transfer targets a state field, not a
+        // predecessor binding. No credit.
+        let block: syn::Block = parse_quote!({
+            let account_id = env::predecessor_account_id();
+            Promise::new(self.treasury).transfer(amount);
+        });
+        assert!(!super::body_binds_predecessor_payout(&block));
     }
 
     #[test]
