@@ -1,6 +1,6 @@
 # Demo
 
-> **Status:** script for the v0.1 demo (2026-11-09, updated 2026-11-12; the agent demo is verified real). `nearsc` 0.1.2 is published on crates.io, so `cargo install nearsc` is the installed path. The 60-second quickstart is the path a judge or screener follows.
+> **Status:** script for the v0.1 demo (2026-11-09, updated 2026-11-12; the agent demo is verified real). `nearsc` 0.1.2 is published on crates.io, so `cargo install nearsc` is the installed path. The 60-second quickstart is the path a first-time visitor follows.
 
 ## 60-second quickstart (from source, real today)
 
@@ -107,6 +107,6 @@ The campaign is documented in [FALSE-POSITIVES.md](FALSE-POSITIVES.md): v0.1.0 e
 | MCP tool not listed | Restart the harness after editing its MCP config; check the binary is on PATH; when running from a checkout, point the config at `cargo run -p nearsc-mcp` |
 | `nearsc_scan` errors with "escapes the working directory" | Pass paths relative to the project the harness opened; the server never scans outside it |
 
-## For judges
+## For reviewers
 
 The scan path is offline and deterministic: the same input produces the same findings on any machine. The repo includes the vulnerable example so the result is reproducible without cloning a third-party project.
