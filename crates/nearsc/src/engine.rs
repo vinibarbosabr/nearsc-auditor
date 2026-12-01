@@ -192,7 +192,7 @@ fn scan_with(
     let mut findings = Vec::new();
     let mut parse_errors = Vec::new();
 
-    for (_, group) in &groups {
+    for (group_root, group) in &groups {
         // Parse the whole crate group first, then index, then check: the
         // guard-helper index must see every function of the crate.
         let mut parsed: Vec<(PathBuf, String, syn::File)> = Vec::new();
@@ -222,13 +222,25 @@ fn scan_with(
             .collect();
         let index = crate::rules::guard::guard_index(&tables);
         let payouts = crate::rules::guard::payout_index(&tables);
+        // The crate manifest's feature table gates the ABI index: items
+        // gated on a declared, non-default `#[cfg(feature)]` compile out
+        // of default/release builds (issue #83). No manifest, no
+        // `[features]` table, or a single-file scan (the group root is
+        // the file itself) keeps v0.1 semantics: nothing is gated.
+        let features: Option<crate::abi::FeatureTable> = if group_root.is_dir() {
+            std::fs::read_to_string(group_root.join("Cargo.toml"))
+                .ok()
+                .and_then(|manifest| crate::abi::FeatureTable::parse(&manifest))
+        } else {
+            None
+        };
 
         for (path, source, ast) in &parsed {
             let context = FileContext {
                 file: rel_path(path, target),
                 source: source.clone(),
                 ast: ast.clone(),
-                abi: crate::abi::AbiIndex::build(ast),
+                abi: crate::abi::AbiIndex::build(ast, features.as_ref()),
                 guard_helpers: index.clone(),
                 payout_helpers: payouts.clone(),
             };

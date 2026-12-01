@@ -15,6 +15,14 @@
 //! cross-function call graph will trace internal helpers to their exported
 //! wrappers; until then an internal helper's bug surfaces only when the
 //! exported wrapper shares the vulnerable shape.
+//!
+//! v0.2.0: items gated `#[cfg(feature = "X")]` are internal the same way
+//! when `X` is declared in the crate manifest's `[features]` table and
+//! absent from its `default` features: a default or release build (no
+//! `--features`) compiles them out (the LiNEAR `set_epoch_height`
+//! class, issue #83). Conservative defaults: no parsed manifest, no
+//! `[features]` table, an undeclared feature, or a compound gate
+//! (`all`/`any`/`target_*`) keeps the item on the callable surface.
 
 use std::collections::HashSet;
 
@@ -28,11 +36,12 @@ pub struct AbiIndex {
 }
 
 impl AbiIndex {
-    pub fn build(ast: &syn::File) -> Self {
+    pub fn build(ast: &syn::File, features: Option<&FeatureTable>) -> Self {
         let mut exported = HashSet::new();
         let mut collector = AbiCollector {
             exported: &mut exported,
             in_test_cfg: false,
+            features,
         };
         collector.visit_file(ast);
         Self { exported }
@@ -45,16 +54,104 @@ impl AbiIndex {
     }
 }
 
+/// A crate manifest's `[features]` table as the ABI gate reads it:
+/// which features are declared, and which are enabled by default.
+///
+/// `parse` returns `None` for no manifest text, an unparseable
+/// manifest, or no `[features]` table: the conservative default gates
+/// nothing.
+#[derive(Debug, Default)]
+pub struct FeatureTable {
+    declared: HashSet<String>,
+    default: HashSet<String>,
+}
+
+impl FeatureTable {
+    /// Parse a `Cargo.toml` manifest. The `default` key inside
+    /// `[features]` is the defaults list, not a gate: it never enters
+    /// `declared` (so `#[cfg(feature = "default")]`, always true in a
+    /// default build, is never credited as a gate).
+    pub fn parse(manifest: &str) -> Option<Self> {
+        let table = manifest.parse::<toml::Table>().ok()?;
+        let features = table.get("features")?.as_table()?;
+        let declared: HashSet<String> = features
+            .keys()
+            .filter(|name| name.as_str() != "default")
+            .cloned()
+            .collect();
+        let default = features
+            .get("default")
+            .and_then(|value| value.as_array())
+            .map(|array| {
+                array
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Self { declared, default })
+    }
+
+    /// Would a `#[cfg(feature = "X")]` item be compiled out of a
+    /// default (no `--features`) build? Only when `X` is declared and
+    /// not default.
+    pub fn gates_out(&self, feature: &str) -> bool {
+        self.declared.contains(feature) && !self.default.contains(feature)
+    }
+}
+
+/// The `X` of a `#[cfg(feature = "X")]` attribute, when the attribute is
+/// exactly that shape. `not`, `all`, `any`, `target_*`, and every other
+/// spelling return `None`: those items stay on the ABI.
+fn cfg_feature_name(attr: &syn::Attribute) -> Option<String> {
+    if !attr.path().is_ident("cfg") {
+        return None;
+    }
+    let syn::Meta::List(list) = &attr.meta else {
+        return None;
+    };
+    let syn::Meta::NameValue(name_value) = syn::parse2::<syn::Meta>(list.tokens.clone()).ok()?
+    else {
+        return None;
+    };
+    if !name_value.path.is_ident("feature") {
+        return None;
+    }
+    let syn::Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(lit),
+        ..
+    }) = &name_value.value
+    else {
+        return None;
+    };
+    Some(lit.value())
+}
+
 struct AbiCollector<'a> {
     exported: &'a mut HashSet<(usize, usize)>,
     /// Inside a `#[cfg(test)]` module; test fns are never ABI.
     in_test_cfg: bool,
+    /// The crate manifest's feature table, when one was parsed. `None`
+    /// keeps v0.1 semantics: nothing is gated out.
+    features: Option<&'a FeatureTable>,
 }
 
 impl AbiCollector<'_> {
     fn insert(&mut self, ident: &proc_macro2::Ident) {
         let start = ident.span().start();
         self.exported.insert((start.line, start.column));
+    }
+
+    /// Is the item compiled out of default builds by a non-default
+    /// feature gate? Only `#[cfg(feature = "X")]` with `X` declared and
+    /// not default; any other gate shape stays on the ABI.
+    fn gated_out(&self, attrs: &[syn::Attribute]) -> bool {
+        let Some(features) = self.features else {
+            return false;
+        };
+        attrs
+            .iter()
+            .any(|attr| cfg_feature_name(attr).is_some_and(|name| features.gates_out(&name)))
     }
 }
 
@@ -72,7 +169,7 @@ impl<'ast> Visit<'ast> for AbiCollector<'_> {
                 if let syn::ImplItem::Fn(fn_item) = impl_item {
                     let public = matches!(fn_item.vis, syn::Visibility::Public(_))
                         || (is_trait_impl && matches!(fn_item.vis, syn::Visibility::Inherited));
-                    if public {
+                    if public && !self.gated_out(&fn_item.attrs) {
                         self.insert(&fn_item.sig.ident);
                     }
                 }
@@ -85,6 +182,7 @@ impl<'ast> Visit<'ast> for AbiCollector<'_> {
         // Free functions reach the ABI only through a raw no-mangle export.
         if !self.in_test_cfg
             && !attrs_cfg_test(&item.attrs)
+            && !self.gated_out(&item.attrs)
             && item.attrs.iter().any(attr_is_no_mangle)
         {
             self.insert(&item.sig.ident);

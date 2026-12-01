@@ -1,0 +1,13 @@
+# marker: fixture crate root (nearsc test fixture)
+
+[package]
+name = "abi-cfg-default-gated-fixture"
+version = "0.0.0"
+edition = "2021"
+
+[features]
+default = ["prod"]
+prod = []
+
+[profile.release]
+overflow-checks = true
