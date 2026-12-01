@@ -35,7 +35,7 @@ Mar 19, 2022.
 - BUR-7 lands on the init-guard class nearsc encodes as NS005: init must
   validate its configuration, since `#[init]` runs once and replaces state.
 - The re-audit pattern (same findings re-checked against fix commits) is what
-  the `hackathon-submission` diff will look like: scanner findings are only
+  the post-v0.1.2 hardening diff looked like: scanner findings are only
   useful if each one maps to a verifiable code location.
 
 ## Source

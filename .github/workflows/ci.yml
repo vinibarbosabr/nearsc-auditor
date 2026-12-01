@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, feat/hackathon]
+    branches: [main]
   pull_request:
 
 jobs:
