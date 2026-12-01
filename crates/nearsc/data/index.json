@@ -53,6 +53,12 @@
     "title": "LiNEAR audit, BlockSec, April 2022",
     "project": "linear-protocol",
     "year": 2022,
+    "severity_counts": {
+      "critical": 0,
+      "high": 0,
+      "low": 2,
+      "medium": 2
+    },
     "tags": [
       "liquid-staking",
       "defi",
