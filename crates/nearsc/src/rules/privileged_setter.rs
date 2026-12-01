@@ -15,6 +15,7 @@ use syn::visit::Visit;
 use syn::{ImplItemFn, ItemFn};
 
 use super::common::body_writes_state;
+use super::guard::{body_binds_predecessor_payout, body_callee_names};
 use super::{body_has_guard_with, last_segment_is, snippet_at, Rule};
 use crate::abi::AbiIndex;
 use crate::engine::FileContext;
@@ -111,6 +112,19 @@ impl Collector<'_> {
         // Delegated-guard credit: a `self.assert_owner()` helper defined in
         // the same file (the sputnikdao-factory2 shape) counts as a guard.
         if private || body_has_guard_with(body, &context.guard_helpers) {
+            return;
+        }
+        // `withdraw_*` self-custody payout (the LiNEAR `withdraw_all`
+        // class, issue #83): the payout is routed to the caller's own
+        // account, in this body or through a same-crate helper in the
+        // payout index, so the authorization this rule asks for does
+        // not apply. Conservative: every other shape stays flagged.
+        if name.starts_with("withdraw_")
+            && (body_binds_predecessor_payout(body)
+                || body_callee_names(body)
+                    .iter()
+                    .any(|callee| context.payout_helpers.contains(callee)))
+        {
             return;
         }
         // Direct state writes fall under NS006 (critical, whole-function

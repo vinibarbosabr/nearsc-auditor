@@ -189,3 +189,55 @@ fn helper_in_a_sibling_crate_does_not_credit() {
         "cross-crate credit is forbidden: {ids:?}"
     );
 }
+
+#[test]
+fn withdraw_all_self_custody_payout_goes_clean() {
+    // The LiNEAR `withdraw_all` shape (issue #83): the payout is routed
+    // through `internal_withdraw`, which binds
+    // `env::predecessor_account_id()` and transfers to that binding, so
+    // the withdrawal pays the caller's own account. Not a privileged
+    // move; NS012 stays silent.
+    let result = engine::scan_path(&fixture("ns012/withdraw_self_custody.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    assert!(result.findings.is_empty(), "{:?}", result.findings);
+}
+
+#[test]
+fn withdraw_to_a_parameter_stays_flagged() {
+    // Negative control A: the helper pays a method parameter's account,
+    // not the predecessor. The flag stays.
+    let result = engine::scan_path(&fixture("ns012/withdraw_to_parameter.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id).collect();
+    assert_eq!(
+        ids,
+        vec!["NS012"],
+        "parameter payout must stay flagged: {ids:?}"
+    );
+}
+
+#[test]
+fn withdraw_to_a_state_field_stays_flagged() {
+    // Negative control B: the payout targets a state field. The flag
+    // stays.
+    let result = engine::scan_path(&fixture("ns012/withdraw_to_state.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id).collect();
+    assert_eq!(
+        ids,
+        vec!["NS012"],
+        "state-field payout must stay flagged: {ids:?}"
+    );
+}
