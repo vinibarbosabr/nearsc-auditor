@@ -1,0 +1,12 @@
+# marker: fixture crate root (nearsc test fixture)
+
+[package]
+name = "abi-cfg-feature-off-fixture"
+version = "0.0.0"
+edition = "2021"
+
+[features]
+test = []
+
+[profile.release]
+overflow-checks = true
