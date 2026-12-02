@@ -241,3 +241,40 @@ fn withdraw_to_a_state_field_stays_flagged() {
         "state-field payout must stay flagged: {ids:?}"
     );
 }
+
+#[test]
+fn withdraw_predecessor_reread_payout_goes_clean() {
+    // The Meta Pool `withdraw_all` shape (issue #83, target 5/8): the
+    // flagged body passes only the amount; the helper chain re-reads
+    // `env::predecessor_account_id()` at the transfer site
+    // (`Promise::new(env::predecessor_account_id()).transfer(..)`), so the
+    // withdrawal pays the caller's own account. Not a privileged move;
+    // NS012 stays silent.
+    let result = engine::scan_path(&fixture("ns012/withdraw_predecessor_reread.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    assert!(result.findings.is_empty(), "{:?}", result.findings);
+}
+
+#[test]
+fn withdraw_reread_paying_a_state_field_stays_flagged() {
+    // Negative control for the re-read credit: the helper re-reads the
+    // predecessor for the account lookup, but the transfer targets a
+    // state field. The payout is not the caller's own account; the flag
+    // stays.
+    let result = engine::scan_path(&fixture("ns012/withdraw_reread_to_state.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id).collect();
+    assert_eq!(
+        ids,
+        vec!["NS012"],
+        "re-read helper paying a state field must stay flagged: {ids:?}"
+    );
+}
