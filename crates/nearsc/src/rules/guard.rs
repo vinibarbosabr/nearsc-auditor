@@ -43,7 +43,8 @@ pub(crate) struct FnTable {
     /// performs a caller check.
     pub base_passes: bool,
     /// The payout probe: the body binds `env::predecessor_account_id()`
-    /// to a local and transfers to that binding, so a payout routed
+    /// to a local and transfers to that binding, or transfers directly
+    /// to a predecessor read at the transfer site, so a payout routed
     /// through it pays the caller's own account.
     pub payout_bound: bool,
     /// Names this body calls (methods on `self` and free calls, one level;
@@ -144,31 +145,58 @@ pub(crate) fn guard_index(tables: &[FnTable]) -> Vec<String> {
 }
 
 /// Crate-scoped payout index: names whose every same-named function of
-/// the crate binds `env::predecessor_account_id()` to a local and
-/// transfers to that binding. A flagged `withdraw_*` body calling one
-/// pays the caller's own account, so the NS012 authorization premise
-/// does not apply (the LiNEAR `withdraw_all` class, issue #83).
+/// the crate is payout-bound: it binds `env::predecessor_account_id()`
+/// to a local and transfers to that binding, or transfers directly to a
+/// predecessor read (`Promise::new(env::predecessor_account_id()).transfer(..)`).
+/// A flagged `withdraw_*` body calling one pays the caller's own account,
+/// so the NS012 authorization premise does not apply (the LiNEAR
+/// `withdraw_all` class, issue #83; the Meta Pool
+/// `native_transfer_to_predecessor` re-read shape, issue #83 target 5/8).
 ///
-/// No fixpoint: the credit is one level deep, the flagged body calling
-/// the payout helper directly. Chains through non-payout intermediates
-/// stay flagged until a campaign shows the shape; the shallower index
-/// is the conservative choice.
+/// One chain hop: a flagged body calling a non-payout intermediate is
+/// credited when the intermediate's own callees reach a payout-bound
+/// leaf (the Meta Pool `withdraw_all` -> `internal_withdraw_use_unstaked`
+/// -> `inner_withdraw` -> `native_transfer_to_predecessor` chain). The
+/// credit is the transitive closure of the payout probe: delete the leaf
+/// transfer and the whole chain stops passing. Same-name conservatism as
+/// `guard_index`: a name is credited only when every same-named function
+/// of the crate stays payout-connected.
 pub(crate) fn payout_index(tables: &[FnTable]) -> Vec<String> {
-    let mut passes: HashMap<&str, bool> = HashMap::new();
+    let mut out: HashMap<String, bool> = HashMap::new();
     for table in tables {
-        passes
-            .entry(table.name.as_str())
+        out.entry(table.name.clone())
             .and_modify(|ok| *ok = *ok && table.payout_bound)
             .or_insert(table.payout_bound);
     }
-    let mut out: Vec<String> = passes
+    // Fixpoint over one-level callee edges: an entry is credited when
+    // any callee is already credited. Monotone, so this terminates.
+    loop {
+        let mut changed = false;
+        for table in tables {
+            if out.get(&table.name).copied().unwrap_or(false) {
+                continue;
+            }
+            let credited = table
+                .callees
+                .iter()
+                .any(|callee| out.get(callee).copied().unwrap_or(false));
+            if credited {
+                out.insert(table.name.clone(), true);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut names: Vec<String> = out
         .into_iter()
         .filter(|(name, ok)| *ok && !name.is_empty())
-        .map(|(name, _)| name.to_string())
+        .map(|(name, _)| name)
         .collect();
-    out.sort();
-    out.dedup();
-    out
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Recognize a manual "only the contract itself may call this" guard.
@@ -215,16 +243,23 @@ pub(crate) fn body_callee_names(block: &syn::Block) -> Vec<String> {
 
 /// A payout bound to the caller's own account: the body binds
 /// `env::predecessor_account_id()` to a local and transfers to that
-/// binding. Recognized transfer shapes: `<binding>.transfer(..)` and
+/// binding, or transfers directly to a predecessor read inside the
+/// transfer target (`Promise::new(env::predecessor_account_id())`).
+/// Recognized transfer shapes: `<binding>.transfer(..)`,
 /// `Promise::new(<binding>).transfer(..)` (the LiNEAR
-/// `internal_withdraw` shape). This is the provable pair the NS012
-/// `withdraw_*` relaxation credits; without it the payout stays a
-/// finding.
+/// `internal_withdraw` shape), and
+/// `Promise::new(env::predecessor_account_id()).transfer(..)`
+/// (the Meta Pool `native_transfer_to_predecessor` shape, issue #83
+/// target 5/8). This is the provable pair the NS012 `withdraw_*`
+/// relaxation credits; without it the payout stays a finding.
 pub(crate) fn body_binds_predecessor_payout(block: &syn::Block) -> bool {
     #[derive(Default)]
     struct PayoutProbe {
         bound: Vec<String>,
         pays_bound: bool,
+        /// The transfer target is the predecessor itself, read inline at
+        /// the transfer site (the Meta Pool re-read shape).
+        pays_predecessor_read: bool,
     }
 
     impl PayoutProbe {
@@ -263,6 +298,25 @@ pub(crate) fn body_binds_predecessor_payout(block: &syn::Block) -> bool {
             }
             simple_binding(&call.args[0])
         }
+
+        /// Is the `Promise::new(<expr>)` argument a predecessor read
+        /// (`env::predecessor_account_id()`)? The inline re-read shape:
+        /// the transfer target is the predecessor itself (the Meta Pool
+        /// `native_transfer_to_predecessor` body, issue #83 target 5/8).
+        fn promise_new_predecessor_read(expr: &Expr) -> bool {
+            let Expr::Call(call) = expr else {
+                return false;
+            };
+            let Expr::Path(path) = &*call.func else {
+                return false;
+            };
+            if path.path.segments.len() != 2 || path.path.segments[0].ident != "Promise" {
+                return false;
+            }
+            path.path.segments[1].ident == "new"
+                && call.args.len() == 1
+                && Self::is_predecessor_read(&call.args[0])
+        }
     }
 
     /// A bare local name (`account_id`): a one-segment path, not a field
@@ -297,6 +351,13 @@ pub(crate) fn body_binds_predecessor_payout(block: &syn::Block) -> bool {
                         self.pays_bound = true;
                     }
                 }
+                // `Promise::new(env::predecessor_account_id()).transfer(..)`:
+                // the Meta Pool `native_transfer_to_predecessor` shape. The
+                // transfer target is the predecessor itself, read inline at
+                // the transfer site (issue #83, target 5/8).
+                if PayoutProbe::promise_new_predecessor_read(&call.receiver) {
+                    self.pays_predecessor_read = true;
+                }
                 // `<binding>.transfer(..)`.
                 if let Some(target) = simple_binding(&call.receiver) {
                     if self.bound.contains(&target) {
@@ -310,7 +371,7 @@ pub(crate) fn body_binds_predecessor_payout(block: &syn::Block) -> bool {
 
     let mut probe = PayoutProbe::default();
     probe.visit_block(block);
-    probe.pays_bound
+    probe.pays_bound || probe.pays_predecessor_read
 }
 
 /// Method names whose call reads the authorization identity from state:
@@ -580,7 +641,10 @@ fn is_self_path(expr: &Expr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{body_has_guard, body_has_guard_with, fn_tables, guard_index, CALL_GUARD_PREFIXES};
+    use super::{
+        body_has_guard, body_has_guard_with, fn_tables, guard_index, payout_index,
+        CALL_GUARD_PREFIXES,
+    };
     use syn::parse_quote;
 
     #[test]
@@ -892,6 +956,96 @@ mod tests {
             Promise::new(self.treasury).transfer(amount);
         });
         assert!(!super::body_binds_predecessor_payout(&block));
+    }
+
+    #[test]
+    fn predecessor_reread_payout_is_detected() {
+        // The Meta Pool `native_transfer_to_predecessor` shape (issue #83,
+        // target 5/8): the transfer target is the predecessor itself, read
+        // inline at the transfer site.
+        let block: syn::Block = parse_quote!({
+            self.contract_account_balance -= amount;
+            Promise::new(env::predecessor_account_id()).transfer(amount);
+        });
+        assert!(super::body_binds_predecessor_payout(&block));
+    }
+
+    #[test]
+    fn reread_helper_paying_a_state_field_is_not_credited() {
+        // Negative (issue #83, target 5/8): the helper re-reads the
+        // predecessor for the account lookup, but the transfer targets a
+        // state field. The payout is not the caller's own account.
+        let block: syn::Block = parse_quote!({
+            let account_id = env::predecessor_account_id();
+            let mut account = self.internal_get_account(&account_id);
+            account.available -= amount;
+            self.internal_update_account(&account_id, &account);
+            Promise::new(self.treasury.clone()).transfer(amount);
+        });
+        assert!(!super::body_binds_predecessor_payout(&block));
+    }
+
+    #[test]
+    fn payout_chain_credit_reaches_the_intermediate() {
+        // The Meta Pool chain (issue #83, target 5/8): the flagged body
+        // calls an intermediate whose callees reach the payout-bound leaf.
+        // The payout index must credit the intermediates too.
+        let file: syn::File = parse_quote! {
+            impl Fixture {
+                pub fn withdraw_all(&mut self) -> Promise {
+                    let account = self.internal_get_account(&env::predecessor_account_id());
+                    self.internal_withdraw_use_unstaked(account.unstaked)
+                }
+                fn internal_withdraw_use_unstaked(&mut self, requested: u128) -> Promise {
+                    self.inner_withdraw(requested)
+                }
+                fn inner_withdraw(&mut self, requested: u128) -> Promise {
+                    let account_id = env::predecessor_account_id();
+                    let account = self.internal_get_account(&account_id);
+                    let amount = account.take_from_available(requested);
+                    self.native_transfer_to_predecessor(amount)
+                }
+                fn native_transfer_to_predecessor(&mut self, amount: u128) -> Promise {
+                    Promise::new(env::predecessor_account_id()).transfer(amount)
+                }
+                fn internal_get_account(&self, account_id: &String) -> Account {
+                    self.accounts.get(account_id).unwrap_or_default()
+                }
+            }
+        };
+        let index = payout_index(&fn_tables(&file));
+        assert!(
+            index.contains(&"internal_withdraw_use_unstaked".to_string()),
+            "the chain intermediate must be credited: {index:?}"
+        );
+    }
+
+    #[test]
+    fn payout_chain_breaks_without_the_leaf() {
+        // Negative: the leaf transfers to a state field, so no link in
+        // the chain is payout-bound and nothing is credited.
+        let file: syn::File = parse_quote! {
+            impl Fixture {
+                pub fn withdraw_all(&mut self) -> Promise {
+                    let account = self.internal_get_account(&env::predecessor_account_id());
+                    self.internal_withdraw_use_unstaked(account.unstaked)
+                }
+                fn internal_withdraw_use_unstaked(&mut self, requested: u128) -> Promise {
+                    self.inner_withdraw(requested)
+                }
+                fn inner_withdraw(&mut self, requested: u128) -> Promise {
+                    Promise::new(self.treasury.clone()).transfer(requested)
+                }
+                fn internal_get_account(&self, account_id: &String) -> Account {
+                    self.accounts.get(account_id).unwrap_or_default()
+                }
+            }
+        };
+        let index = payout_index(&fn_tables(&file));
+        assert!(
+            !index.contains(&"internal_withdraw_use_unstaked".to_string()),
+            "a broken chain must not credit: {index:?}"
+        );
     }
 
     #[test]
