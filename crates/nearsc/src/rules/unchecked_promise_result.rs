@@ -10,10 +10,12 @@
 //! promise result — a `#[private]` callback IS the ABI surface for the
 //! promise it resolves, so the ABI gate would be wrong here; internal
 //! helpers that never touch promise results are not flagged either way.
-//! Recognized failure handling: a `Failed`-named match/if-let arm, and a
+//! Recognized failure handling: a `Failed`-named match/if-let arm, a
 //! `let ... else` binding on a `PromiseResult` whose else-branch aborts
-//! (`panic!`/`panic_str`/`abort`): the abort means no state advances on a
-//! failed call.
+//! (`panic!`/`panic_str`/`abort`), and a wildcard match arm whose body
+//! aborts (`_ => env::panic(..)`): the abort means no state advances on a
+//! failed call (the Ref Finance `update_token_rate_callback` shape, issue
+//! #83, target 6/8).
 
 use syn::visit::Visit;
 use syn::{Expr, ImplItemFn, ItemFn};
@@ -131,9 +133,14 @@ impl<'ast> Visit<'ast> for PromiseProbe {
     }
 
     fn visit_expr_match(&mut self, expr: &'ast syn::ExprMatch) {
-        // Any `Failed` pattern arm in the match counts as failure handling.
+        // Any `Failed` pattern arm counts as failure handling, and so does
+        // a wildcard arm whose body aborts: `_ => panic!(..)` can never
+        // let state advance on `PromiseResult::Failed` (the Ref Finance
+        // `update_token_rate_callback` shape, issue #83 target 6/8).
         for arm in &expr.arms {
-            if arm_pat_is_failed(&arm.pat) {
+            if arm_pat_is_failed(&arm.pat)
+                || (arm_pat_is_wildcard(&arm.pat) && arm_body_aborts(&arm.body))
+            {
                 self.handles_failed = true;
             }
         }
@@ -203,6 +210,61 @@ fn arm_pat_is_failed(pat: &syn::Pat) -> bool {
             .is_some_and(|segment| segment.ident == "Failed"),
         _ => false,
     }
+}
+
+/// A `_` pattern: matches anything, `Failed` included.
+fn arm_pat_is_wildcard(pat: &syn::Pat) -> bool {
+    matches!(pat, syn::Pat::Wild(_))
+}
+
+/// Does the arm body abort (panic/abort) rather than produce a value?
+/// The abort is what makes a wildcard arm safe: no state can advance on
+/// the `Failed` case. Recognized abort spellings: the `panic!` and
+/// `unreachable!` macros, and `env::panic`/`env::panic_str` calls or bare
+/// `abort`/`panic_str` calls (the same family the let-else path credits).
+fn arm_body_aborts(expr: &Expr) -> bool {
+    #[derive(Default)]
+    struct AbortProbe {
+        aborts: bool,
+    }
+
+    impl<'ast> Visit<'ast> for AbortProbe {
+        fn visit_expr_macro(&mut self, mac: &'ast syn::ExprMacro) {
+            if mac
+                .mac
+                .path
+                .segments
+                .last()
+                .is_some_and(|segment| segment.ident == "panic" || segment.ident == "unreachable")
+            {
+                self.aborts = true;
+            }
+            syn::visit::visit_expr_macro(self, mac);
+        }
+
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let Expr::Path(path) = &*call.func {
+                let segments = &path.path.segments;
+                let is_env_panic = segments.len() == 2
+                    && segments[0].ident == "env"
+                    && segments.last().is_some_and(|segment| {
+                        segment.ident == "panic" || segment.ident == "panic_str"
+                    });
+                let is_bare_abort = segments.len() == 1
+                    && segments.last().is_some_and(|segment| {
+                        segment.ident == "abort" || segment.ident == "panic_str"
+                    });
+                if is_env_panic || is_bare_abort {
+                    self.aborts = true;
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+
+    let mut probe = AbortProbe::default();
+    probe.visit_expr(expr);
+    probe.aborts
 }
 
 /// Does a `let ... else` pattern name a `PromiseResult` variant at all?

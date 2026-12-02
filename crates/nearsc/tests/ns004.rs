@@ -66,3 +66,39 @@ fn example_contract_flags_unchecked_promise_result() {
         .expect("NS004 finding");
     assert!(ns004.message.contains("on_deposit_result"));
 }
+
+#[test]
+fn wildcard_abort_arm_is_failure_handling() {
+    // The Ref Finance `update_token_rate_callback` shape (issue #83,
+    // target 6/8): the wildcard arm aborts, so no state can advance on
+    // `PromiseResult::Failed`. NS004 stays silent on this fixture.
+    let result = engine::scan_path(&fixture("ns004/wildcard_abort.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id).collect();
+    assert!(
+        !ids.contains(&"NS004"),
+        "an aborting wildcard arm is failure handling: {ids:?}"
+    );
+}
+
+#[test]
+fn wildcard_return_arm_stays_flagged() {
+    // Negative control (the Meta Pool `is_promise_success` shape): the
+    // wildcard arm returns a value instead of aborting. NS004 keeps
+    // flagging.
+    let result = engine::scan_path(&fixture("ns004/wildcard_return.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id).collect();
+    assert!(
+        ids.contains(&"NS004"),
+        "a non-aborting wildcard arm must stay flagged: {ids:?}"
+    );
+}
