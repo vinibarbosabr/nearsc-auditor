@@ -16,7 +16,7 @@ use syn::{ImplItemFn, ItemFn};
 
 use super::common::body_writes_state;
 use super::guard::{body_binds_predecessor_payout, body_callee_names};
-use super::{body_has_guard_with, last_segment_is, snippet_at, Rule};
+use super::{body_has_guard_with_is, last_segment_is, snippet_at, Rule};
 use crate::abi::AbiIndex;
 use crate::engine::FileContext;
 use crate::finding::{Confidence, Finding, Severity};
@@ -111,7 +111,9 @@ impl Collector<'_> {
         let private = attrs.iter().any(|attr| last_segment_is(attr, "private"));
         // Delegated-guard credit: a `self.assert_owner()` helper defined in
         // the same file (the sputnikdao-factory2 shape) counts as a guard.
-        if private || body_has_guard_with(body, &context.guard_helpers) {
+        if private
+            || body_has_guard_with_is(body, &context.guard_helpers, &context.is_guard_helpers)
+        {
             return;
         }
         // `withdraw_*` self-custody payout (the LiNEAR `withdraw_all`

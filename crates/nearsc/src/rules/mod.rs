@@ -245,4 +245,4 @@ pub fn snippet_at(context: &FileContext, line: usize) -> String {
         .unwrap_or_default()
 }
 
-pub use guard::{body_has_guard, body_has_guard_with};
+pub use guard::{body_has_guard, body_has_guard_with, body_has_guard_with_is};

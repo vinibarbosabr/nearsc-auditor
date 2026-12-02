@@ -278,3 +278,36 @@ fn withdraw_reread_paying_a_state_field_stays_flagged() {
         "re-read helper paying a state field must stay flagged: {ids:?}"
     );
 }
+
+#[test]
+fn delegated_is_named_guard_helper_satisfies_the_rule() {
+    // The Ref Finance campaign shape (issue #83, target 6/8): the mutator
+    // calls `self.is_owner_or_guardians()` inside `assert!`; the `is_*`
+    // helper's body is the predecessor-vs-state check, credited through
+    // the crate `is_*` guard index.
+    let result = engine::scan_path(&fixture("ns012/delegated_is_named_guard.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    assert!(result.findings.is_empty(), "{:?}", result.findings);
+}
+
+#[test]
+fn is_named_bookkeeping_helper_stays_flagged() {
+    // Negative control: an `is_*`-named helper whose body reads
+    // configuration, not the caller. The flag stays.
+    let result = engine::scan_path(&fixture("ns012/is_named_helper_not_guard.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id).collect();
+    assert_eq!(
+        ids,
+        vec!["NS012"],
+        "is_* bookkeeping helper must keep the setter flagged: {ids:?}"
+    );
+}

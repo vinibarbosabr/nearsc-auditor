@@ -144,6 +144,57 @@ pub(crate) fn guard_index(tables: &[FnTable]) -> Vec<String> {
     out
 }
 
+/// Crate-scoped `is_*` guard index: the `is_*`-named functions that pass
+/// the base probe directly or through a chain of calls to passing
+/// functions. Published separately from `guard_index` so the guard-prefix
+/// contract is unchanged (`is_*` names are still excluded there; a bare
+/// `self.is_owner()` call is credited only when the helper's whole chain
+/// is sound). The Ref Finance `is_owner_or_guardians` shape (issue #83,
+/// target 6/8) is the campaign evidence; the negative control is the
+/// existing `broken_chain_stops_the_credit` fixture, whose leaf checks
+/// configuration rather than the caller and keeps every caller flagged.
+///
+/// Name collisions are conservative, same as `guard_index`: a name
+/// passes only when every same-named function of the crate passes.
+pub(crate) fn is_guard_index(tables: &[FnTable]) -> Vec<String> {
+    let mut passes: HashMap<&str, bool> = HashMap::new();
+    for table in tables {
+        passes
+            .entry(table.name.as_str())
+            .and_modify(|ok| *ok = *ok && table.base_passes)
+            .or_insert(table.base_passes);
+    }
+    // Same fixpoint as `guard_index`: a table passes when its base probe
+    // passes or any callee passes.
+    loop {
+        let mut changed = false;
+        for table in tables {
+            if passes.get(table.name.as_str()).copied().unwrap_or(false) {
+                continue;
+            }
+            let credited = table
+                .callees
+                .iter()
+                .any(|callee| passes.get(callee.as_str()).copied().unwrap_or(false));
+            if credited {
+                passes.insert(table.name.as_str(), true);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut out: Vec<String> = passes
+        .into_iter()
+        .filter(|(name, ok)| *ok && name.starts_with("is_"))
+        .map(|(name, _)| name.to_string())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Crate-scoped payout index: names whose every same-named function of
 /// the crate is payout-bound: it binds `env::predecessor_account_id()`
 /// to a local and transfers to that binding, or transfers directly to a
@@ -219,7 +270,24 @@ pub fn body_has_guard(block: &syn::Block) -> bool {
 /// contains that name: some function of the crate defines it (conservatively,
 /// every same-named function) and its body performs the
 /// predecessor-vs-self check directly or through a chain.
+///
+/// A bare free-fn call (`assert_callback_calling()`, the Meta Pool shape,
+/// issue #83 target 5/8) is credited through the same index when the
+/// helper's own body performs the check.
 pub fn body_has_guard_with(block: &syn::Block, helper_guards: &[String]) -> bool {
+    body_has_guard_with_is(block, helper_guards, &[])
+}
+
+/// `body_has_guard_with` plus the `is_*`-helper index: a body calling
+/// `self.is_owner_or_guardians()` (the Ref Finance shape, issue #83
+/// target 6/8) is guarded when the name is in `is_guards` — every
+/// same-named `is_*` function of the crate passes the caller check
+/// directly or through a chain (`is_guard_index`).
+pub fn body_has_guard_with_is(
+    block: &syn::Block,
+    helper_guards: &[String],
+    is_guards: &[String],
+) -> bool {
     let mut visitor = GuardVisitor::default();
     visitor.visit_block(block);
     visitor.assert_self
@@ -227,6 +295,9 @@ pub fn body_has_guard_with(block: &syn::Block, helper_guards: &[String]) -> bool
         || (visitor.predecessor && visitor.self_field)
         || visitor
             .self_helper
+            .is_some_and(|name| helper_guards.contains(&name) || is_guards.contains(&name))
+        || visitor
+            .free_helper
             .is_some_and(|name| helper_guards.contains(&name))
 }
 
@@ -391,10 +462,15 @@ struct GuardVisitor {
     current: bool,
     self_field: bool,
     assert_self: bool,
-    /// Name of a `self.assert_*()`-style helper called by the body, when the
-    /// name is delegation-eligible; credited only when the name is in the
-    /// crate index.
+    /// Name of a `self.assert_*()`-style (or `self.is_*`-named) helper
+    /// called by the body, when the name is delegation-eligible; credited
+    /// only when the name is in the matching crate index.
     self_helper: Option<String>,
+    /// Name of a bare free-fn call made by the body
+    /// (`assert_callback_calling()`, the Meta Pool shape, issue #83
+    /// target 5/8). Credited only when the name is in the crate guard
+    /// index.
+    free_helper: Option<String>,
 }
 
 impl<'ast> Visit<'ast> for GuardVisitor {
@@ -413,16 +489,19 @@ impl<'ast> Visit<'ast> for GuardVisitor {
         {
             self.self_field = true;
         }
-        // Delegated guard shape: a bare-`self` method call whose name sounds
-        // like an authorization check. Credited only when the name is in
-        // the crate index (see `body_has_guard_with`).
+        // Delegated guard shapes: a bare-`self` method call, guard-prefixed
+        // or `is_*`-named. The guard-prefixed names are credited through
+        // the crate guard index; the `is_*` names through the separate
+        // `is_guard_index` (see `body_has_guard_with_is`).
+        let method = call.method.to_string();
         if self.self_helper.is_none()
             && is_self_path(&call.receiver)
-            && CALL_GUARD_PREFIXES
+            && (CALL_GUARD_PREFIXES
                 .iter()
-                .any(|prefix| call.method.to_string().starts_with(prefix))
+                .any(|prefix| method.starts_with(prefix))
+                || method.starts_with("is_"))
         {
-            self.self_helper = Some(call.method.to_string());
+            self.self_helper = Some(method);
         }
         syn::visit::visit_expr_method_call(self, call);
     }
@@ -435,6 +514,19 @@ impl<'ast> Visit<'ast> for GuardVisitor {
                 }
                 if segment.ident == "current_account_id" {
                     self.current = true;
+                }
+                // Free-fn delegated guard (the Meta Pool
+                // `assert_callback_calling()` shape, issue #83 target 5/8):
+                // a bare, unqualified call to a crate function. The name
+                // gate mirrors the self-helper one (guard-prefixed only);
+                // the crate guard index decides whether the body passes.
+                if self.free_helper.is_none()
+                    && path.path.segments.len() == 1
+                    && CALL_GUARD_PREFIXES
+                        .iter()
+                        .any(|prefix| segment.ident.to_string().starts_with(prefix))
+                {
+                    self.free_helper = Some(segment.ident.to_string());
                 }
             }
         }
@@ -461,25 +553,58 @@ impl<'ast> Visit<'ast> for GuardVisitor {
         }
         // Macro bodies are not visited as expressions by `syn`, so the
         // guard mentions inside `assert_eq!`/`require!` are matched on
-        // the flattened token stream.
-        let mut pending: Vec<proc_macro2::TokenTree> = mac.tokens.clone().into_iter().collect();
-        while let Some(tree) = pending.pop() {
+        // the flattened token stream. The stream is flattened in SOURCE
+        // order (the stack starts reversed and each nested group is
+        // pushed reversed) so the sequence scan below sees `self . name`
+        // in the order the source spells it.
+        let mut flat: Vec<proc_macro2::TokenTree> = Vec::new();
+        let mut stack: Vec<proc_macro2::TokenTree> = mac.tokens.clone().into_iter().collect();
+        stack.reverse();
+        while let Some(tree) = stack.pop() {
             match tree {
-                proc_macro2::TokenTree::Ident(ident) => {
-                    if ident == "predecessor_account_id" {
-                        self.predecessor = true;
-                    }
-                    if ident == "current_account_id" {
-                        self.current = true;
-                    }
-                    if ident == "self" {
-                        self.self_field = true;
-                    }
-                }
                 proc_macro2::TokenTree::Group(group) => {
-                    pending.extend(group.stream());
+                    let mut inner: Vec<proc_macro2::TokenTree> =
+                        group.stream().into_iter().collect();
+                    inner.reverse();
+                    stack.extend(inner);
                 }
-                _ => {}
+                other => flat.push(other),
+            }
+        }
+        for token in &flat {
+            if let proc_macro2::TokenTree::Ident(ident) = token {
+                match ident.to_string().as_str() {
+                    "predecessor_account_id" => self.predecessor = true,
+                    "current_account_id" => self.current = true,
+                    "self" => self.self_field = true,
+                    _ => {}
+                }
+            }
+        }
+        // A guard helper called inside a macro (`assert!(self.
+        // is_owner_or_guardians(), ...)`, the Ref Finance shape, issue #83
+        // target 6/8): with the stream in source order, `self . name` is
+        // the same delegated shape the AST path records. Name-gated like
+        // the AST path (guard-prefixed or `is_*` names only); the matching
+        // crate index decides whether the helper's body passes.
+        for i in 0..flat.len() {
+            if self.self_helper.is_some() || i + 2 >= flat.len() {
+                break;
+            }
+            let is_self =
+                matches!(&flat[i], proc_macro2::TokenTree::Ident(ident) if *ident == "self");
+            let is_dot =
+                matches!(&flat[i + 1], proc_macro2::TokenTree::Punct(p) if p.as_char() == '.');
+            let is_name = matches!(&flat[i + 2], proc_macro2::TokenTree::Ident(_));
+            if is_self && is_dot && is_name {
+                if let proc_macro2::TokenTree::Ident(name) = &flat[i + 2] {
+                    let name = name.to_string();
+                    if CALL_GUARD_PREFIXES.iter().any(|p| name.starts_with(p))
+                        || name.starts_with("is_")
+                    {
+                        self.self_helper = Some(name);
+                    }
+                }
             }
         }
         syn::visit::visit_macro(self, mac);
@@ -642,8 +767,8 @@ fn is_self_path(expr: &Expr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        body_has_guard, body_has_guard_with, fn_tables, guard_index, payout_index,
-        CALL_GUARD_PREFIXES,
+        body_has_guard, body_has_guard_with, body_has_guard_with_is, fn_tables, guard_index,
+        is_guard_index, payout_index, CALL_GUARD_PREFIXES,
     };
     use syn::parse_quote;
 
@@ -983,6 +1108,149 @@ mod tests {
             Promise::new(self.treasury.clone()).transfer(amount);
         });
         assert!(!super::body_binds_predecessor_payout(&block));
+    }
+
+    #[test]
+    fn free_fn_guard_helper_credits_its_caller() {
+        // The Meta Pool shape (issue #83, target 5/8): the callback opens
+        // with the crate free fn `assert_callback_calling()` whose body is
+        // the predecessor-vs-current comparison. The free-fn call is
+        // credited through the guard index.
+        let file: syn::File = parse_quote! {
+            impl MetaPool {
+                pub fn on_stake(&mut self) -> bool {
+                    assert_callback_calling();
+                    true
+                }
+            }
+            fn assert_callback_calling() {
+                assert_eq!(env::predecessor_account_id(), env::current_account_id());
+            }
+        };
+        let index = guard_index(&fn_tables(&file));
+        assert!(
+            index.contains(&"assert_callback_calling".to_string()),
+            "the free-fn guard must be indexed: {index:?}"
+        );
+        let block: syn::Block = parse_quote!({
+            assert_callback_calling();
+        });
+        assert!(body_has_guard_with(&block, &index));
+    }
+
+    #[test]
+    fn free_fn_bookkeeping_helper_never_credits() {
+        // Negative: a guard-sounding free helper whose body only reads the
+        // predecessor never enters the index, and its caller stays
+        // unguarded.
+        let file: syn::File = parse_quote! {
+            impl MetaPool {
+                pub fn on_stake(&mut self) -> bool {
+                    assert_callback_calling();
+                    true
+                }
+            }
+            fn assert_callback_calling() {
+                let caller = env::predecessor_account_id();
+                log(caller);
+            }
+        };
+        let index = guard_index(&fn_tables(&file));
+        assert!(
+            index.is_empty(),
+            "bookkeeping helper must not be indexed: {index:?}"
+        );
+        let block: syn::Block = parse_quote!({
+            assert_callback_calling();
+        });
+        assert!(!body_has_guard_with(&block, &index));
+    }
+
+    #[test]
+    fn is_named_guard_helper_credits_its_caller() {
+        // The Ref Finance shape (issue #83, target 6/8): the mutator calls
+        // `self.is_owner_or_guardians()` inside `assert!`; the `is_*`
+        // helper's body is the predecessor-vs-state check.
+        let file: syn::File = parse_quote! {
+            impl Fixture {
+                pub fn withdraw_owner_token(&mut self, amount: u128) -> Promise {
+                    assert!(self.is_owner_or_guardians(), "ERR_NOT_ALLOWED");
+                    self.send(amount)
+                }
+                fn is_owner_or_guardians(&self) -> bool {
+                    env::predecessor_account_id() == self.owner_id
+                        || self.guardians.contains(&env::predecessor_account_id())
+                }
+            }
+        };
+        let tables = fn_tables(&file);
+        let is_index = is_guard_index(&tables);
+        assert!(
+            is_index.contains(&"is_owner_or_guardians".to_string()),
+            "the is_* guard must be indexed: {is_index:?}"
+        );
+        let caller: syn::Block = parse_quote!({
+            assert!(self.is_owner_or_guardians(), "ERR_NOT_ALLOWED");
+        });
+        assert!(body_has_guard_with_is(&caller, &[], &is_index));
+        // Without the is-index the call is not credited: bare is_* names
+        // stay out of the guard-prefix index.
+        assert!(!body_has_guard_with(&caller, &guard_index(&tables)));
+    }
+
+    #[test]
+    fn is_named_bookkeeping_helper_never_credits() {
+        // Negative: an `is_*`-named helper whose body reads configuration,
+        // not the caller. The name alone never credits.
+        let file: syn::File = parse_quote! {
+            impl Fixture {
+                pub fn set_fee(&mut self, fee: u32) {
+                    assert!(self.is_owner(), "ERR_ONLY_OWNER");
+                    self.fee = fee;
+                }
+                fn is_owner(&self) -> bool {
+                    self.configured
+                }
+            }
+        };
+        let tables = fn_tables(&file);
+        assert!(
+            is_guard_index(&tables).is_empty(),
+            "config-reading is_* helper must not be indexed"
+        );
+        let caller: syn::Block = parse_quote!({
+            assert!(self.is_owner(), "ERR_ONLY_OWNER");
+        });
+        assert!(!body_has_guard_with_is(
+            &caller,
+            &guard_index(&tables),
+            &is_guard_index(&tables)
+        ));
+    }
+
+    #[test]
+    fn macro_guard_helper_sequence_is_source_ordered() {
+        // Regression for the macro flattening order: `self . check_owner`
+        // inside `assert!(...)` must be seen as a self-rooted helper call.
+        // (Reversed flattening saw the sequence backwards and never
+        // recorded the helper.)
+        let file: syn::File = parse_quote! {
+            impl Fixture {
+                pub fn set_fee(&mut self, fee: u32) {
+                    assert!(self.check_owner(), "ERR");
+                    self.fee = fee;
+                }
+                fn check_owner(&self) -> bool {
+                    env::predecessor_account_id() == self.owner
+                }
+            }
+        };
+        let index = guard_index(&fn_tables(&file));
+        assert_eq!(index, vec!["check_owner".to_string()]);
+        let caller: syn::Block = parse_quote!({
+            assert!(self.check_owner(), "ERR");
+        });
+        assert!(body_has_guard_with(&caller, &index));
     }
 
     #[test]
