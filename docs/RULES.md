@@ -106,7 +106,7 @@ pub fn on_swap(&mut self) {
 - **Detects:** functions that consume a promise result (call `env::promise_result` or name `PromiseResult`) without a `PromiseResult::Failed` match or `if let ... Failed` arm.
 - **Amended scope (2026-11-10):** `#[callback*]`-deserialized parameters are **not** flagged. The near-sdk macros unwrap and panic on failure by design; that is documented semantics, not a finding, and flagging it would mark idiomatic code. Review callbacks that rely on the macro behavior where a silent failure corrupts state.
 - **Why it matters:** cross-contract calls fail. Code that assumes success updates state on a lie; code that panics on failure can brick flows. Both are common and both are detectable.
-- **Detection:** functions whose bodies call `env::promise_result` or mention `PromiseResult` without a `Failed` arm in a `match` or `if let`. A `let ... else` binding on a `PromiseResult` counts as failure handling when the else-branch aborts (`panic!`, `env::panic_str`, `abort`): the let-else else-block must diverge, so state never advances on a failed result. This is the sputnikdao2 `update` shape (`let PromiseResult::Successful(data) = env::promise_result(0) else { env::panic_str("ERR_NO_RESULT") }`), which v0.1 flagged and v0.1.1 credits.
+- **Detection:** functions whose bodies call `env::promise_result` or mention `PromiseResult` without a `Failed` arm in a `match` or `if let`. A `let ... else` binding on a `PromiseResult` counts as failure handling when the else-branch aborts (`panic!`, `env::panic_str`, `abort`): the let-else else-block must diverge, so state never advances on a failed result. This is the sputnikdao2 `update` shape (`let PromiseResult::Successful(data) = env::promise_result(0) else { env::panic_str("ERR_NO_RESULT") }`), which v0.1 flagged and v0.1.1 credits. A wildcard match arm whose body aborts (`_ => env::panic(..)` / `_ => panic!(..)`, the Ref Finance `update_token_rate_callback` shape, issue #83 target 6/8) counts as failure handling the same way: the abort means no state advances on `PromiseResult::Failed`.
 
 ```rust
 #[private]
@@ -128,7 +128,7 @@ pub fn on_payout(&mut self) {
 }
 ```
 
-- **False positives:** callbacks that intentionally abort on failure by design, documented as such.
+- **False positives:** callbacks that intentionally abort on failure by design, documented as such. A wildcard arm that returns a value instead of aborting (the Meta Pool `is_promise_success` shape) is not credited and stays flagged.
 - **Refs:** [near-sdk-rs promises](https://github.com/near/near-sdk-rs)
 
 ---
