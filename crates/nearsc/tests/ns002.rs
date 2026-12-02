@@ -86,3 +86,36 @@ fn example_contract_flags_callback_not_private() {
         .expect("NS002 finding");
     assert!(ns002.message.contains("on_deposit_complete"));
 }
+
+#[test]
+fn free_fn_guard_helper_satisfies_the_rule() {
+    // The Meta Pool campaign shape (issue #83, target 5/8): the callback
+    // opens with the crate free helper `assert_callback_calling()` whose
+    // body is the predecessor-vs-current comparison. The manual guard is
+    // source-visible; NS002 stays silent.
+    let result = engine::scan_path(&fixture("ns002/free_helper_guard.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    assert!(result.findings.is_empty(), "{:?}", result.findings);
+}
+
+#[test]
+fn free_fn_bookkeeping_helper_stays_flagged() {
+    // Negative control: a guard-sounding free helper whose body only
+    // reads the predecessor never credits the callback. The flag stays.
+    let result = engine::scan_path(&fixture("ns002/free_helper_not_guard.rs"));
+    assert!(
+        result.parse_errors.is_empty(),
+        "unexpected parse errors: {:?}",
+        result.parse_errors
+    );
+    let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id).collect();
+    assert_eq!(
+        ids,
+        vec!["NS002"],
+        "bookkeeping free helper must keep the callback flagged: {ids:?}"
+    );
+}

@@ -19,7 +19,7 @@ use syn::visit::Visit;
 use syn::{Expr, ImplItemFn, ItemFn};
 
 use super::common::body_token_text;
-use super::{body_has_guard_with, last_segment_is, snippet_at, Rule};
+use super::{body_has_guard_with_is, last_segment_is, snippet_at, Rule};
 use crate::abi::AbiIndex;
 use crate::engine::FileContext;
 use crate::finding::{Confidence, Finding, Severity};
@@ -47,6 +47,7 @@ impl Rule for ArbitraryPromiseTarget {
             abi: &context.abi,
             fns: Vec::new(),
             guard_helpers: &context.guard_helpers,
+            is_guard_helpers: &context.is_guard_helpers,
         };
         collector.visit_file(&context.ast);
         collector.into_findings(context)
@@ -57,6 +58,7 @@ struct Collector<'a> {
     abi: &'a AbiIndex,
     fns: Vec<FnInfo>,
     guard_helpers: &'a [String],
+    is_guard_helpers: &'a [String],
 }
 
 struct FnInfo {
@@ -153,7 +155,8 @@ impl Collector<'_> {
             || tokens.contains("allowed")
             || tokens.contains("contains");
         let guard_helpers = self.guard_helpers;
-        if allowlisted || body_has_guard_with(body, guard_helpers) {
+        let is_guard_helpers = self.is_guard_helpers;
+        if allowlisted || body_has_guard_with_is(body, guard_helpers, is_guard_helpers) {
             return;
         }
         self.fns.push(FnInfo {

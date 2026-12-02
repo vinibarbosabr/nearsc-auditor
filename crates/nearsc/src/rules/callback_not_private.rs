@@ -8,7 +8,7 @@ use syn::visit::Visit;
 use syn::{Attribute, ImplItemFn, ItemFn};
 
 use super::common::callback_name;
-use super::{body_has_guard_with, last_segment_is, snippet_at, Rule};
+use super::{body_has_guard_with_is, last_segment_is, snippet_at, Rule};
 use crate::engine::FileContext;
 use crate::finding::{Confidence, Finding, Severity};
 
@@ -29,6 +29,7 @@ impl Rule for CallbackNotPrivate {
             then_callbacks: Vec::new(),
             candidates: Vec::new(),
             guard_helpers: &context.guard_helpers,
+            is_guard_helpers: &context.is_guard_helpers,
         };
         collector.visit_file(&context.ast);
         collector.into_findings(context)
@@ -42,6 +43,7 @@ struct Collector<'a> {
     candidates: Vec<FnInfo>,
     /// Crate-scoped guard-helper index (delegated caller checks).
     guard_helpers: &'a [String],
+    is_guard_helpers: &'a [String],
 }
 
 struct FnInfo {
@@ -88,7 +90,11 @@ impl Collector<'_> {
         self.candidates.push(FnInfo {
             name: ident.to_string(),
             has_private: attrs.iter().any(|attr| last_segment_is(attr, "private")),
-            has_manual_guard: body_has_guard_with(body, self.guard_helpers),
+            has_manual_guard: body_has_guard_with_is(
+                body,
+                self.guard_helpers,
+                self.is_guard_helpers,
+            ),
             is_callback_attr: attrs.iter().any(|attr| {
                 last_segment_is(attr, "callback")
                     || last_segment_is(attr, "callback_result")

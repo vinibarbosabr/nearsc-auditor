@@ -30,6 +30,11 @@ pub struct FileContext {
     /// check directly or through a chain, per `rules::guard`). Rules credit
     /// a body calling one of these as guarded; see `rules::guard`.
     pub guard_helpers: Vec<String>,
+    /// Same-crate `is_*` guard helpers (`rules::guard::is_guard_index`):
+    /// `is_*`-named helpers whose bodies perform the caller check (the Ref
+    /// Finance `is_owner_or_guardians` shape, issue #83, target 6/8).
+    /// Credited via `body_has_guard_with_is`; see `rules::guard`.
+    pub is_guard_helpers: Vec<String>,
     /// Same-crate payout helpers: names from the crate's payout index
     /// (`rules::guard`), functions that bind
     /// `env::predecessor_account_id()` to a local and transfer to that
@@ -221,6 +226,7 @@ fn scan_with(
             .flat_map(|(_, _, ast)| crate::rules::guard::fn_tables(ast))
             .collect();
         let index = crate::rules::guard::guard_index(&tables);
+        let is_index = crate::rules::guard::is_guard_index(&tables);
         let payouts = crate::rules::guard::payout_index(&tables);
         // The crate manifest's feature table gates the ABI index: items
         // gated on a declared, non-default `#[cfg(feature)]` compile out
@@ -242,6 +248,7 @@ fn scan_with(
                 ast: ast.clone(),
                 abi: crate::abi::AbiIndex::build(ast, features.as_ref()),
                 guard_helpers: index.clone(),
+                is_guard_helpers: is_index.clone(),
                 payout_helpers: payouts.clone(),
             };
             findings.extend(check(&context));
