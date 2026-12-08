@@ -11,3 +11,4 @@ pub mod kb;
 pub mod report;
 pub mod rpc;
 pub mod rules;
+pub mod scaffold;

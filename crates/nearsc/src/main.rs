@@ -43,7 +43,7 @@ enum Command {
         #[arg(long)]
         output: Option<PathBuf>,
     },
-    /// Show the rule catalog
+    /// Show the rule catalog, or scaffold a new rule
     Rules {
         #[command(subcommand)]
         command: RulesCommand,
@@ -66,6 +66,14 @@ enum Command {
 
 #[derive(Subcommand)]
 enum RulesCommand {
+    /// Scaffold a new rule: matcher stub, fixture pair, per-rule test
+    New {
+        /// New rule id (NS + three digits), e.g. NS015
+        id: String,
+        /// Directory to scaffold into (the repository root); existing files are never overwritten
+        #[arg(long, default_value = ".")]
+        out: PathBuf,
+    },
     /// List all v0.1 rules with their status
     List {
         /// Output format
@@ -212,53 +220,91 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
                 output,
             )
         }
-        Command::Rules { command } => match command {
-            RulesCommand::List { format } => {
-                if format == "json" {
-                    println!("{}", serde_json::to_string_pretty(&CATALOG)?);
-                } else {
-                    for entry in CATALOG {
-                        println!(
-                            "{:<8} {:<8} {:<9} {:<18} {}",
-                            entry.id,
-                            entry.severity.as_str(),
-                            entry.confidence.as_str(),
-                            entry.status,
-                            entry.title
-                        );
+        Command::Rules { command } => {
+            match command {
+                RulesCommand::New { id, out } => {
+                    let id = nearsc::scaffold::validate_id(&id)?;
+                    let next = nearsc::scaffold::next_id();
+                    if id != next {
+                        println!("note: the next sequential id is {next}; docs/CONTRIBUTING.md says pick sequentially");
                     }
-                }
-                Ok(0)
-            }
-            RulesCommand::Show { id } => match CATALOG.iter().find(|entry| entry.id == id) {
-                Some(entry) => {
-                    println!("id:         {}", entry.id);
-                    println!("title:      {}", entry.title);
-                    println!("severity:   {}", entry.severity.as_str());
-                    println!("confidence: {}", entry.confidence.as_str());
-                    println!("status:     {}", entry.status);
-                    match entry.matcher {
-                        Some(matcher) => println!("matcher:    {matcher}"),
-                        None => println!("matcher:    (planned)"),
-                    }
-                    println!("refs:");
-                    for r in entry.refs {
-                        println!("  - {r}");
-                    }
-                    println!("detection prose: docs/RULES.md");
+                    let scaffolded = nearsc::scaffold::scaffold(&id, &out)?;
+                    println!("scaffolded {id} into {}", out.display());
+                    println!("matcher:  {}", scaffolded.matcher.display());
+                    println!(
+                        "fixtures: {}",
+                        scaffolded
+                            .fixture_vuln
+                            .parent()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default()
+                    );
+                    println!("test:     {}", scaffolded.test.display());
+                    println!();
+                    println!("next steps (manual; the scaffold never edits existing files):");
+                    println!("  1. add `pub mod {id};` to crates/nearsc/src/rules/mod.rs");
+                    println!("  2. paste the CATALOG entry below into the CATALOG table");
+                    println!("  3. paste the rules() line below into the rules() registry");
+                    println!("  4. implement detection; rename module + struct to the class name");
+                    println!("  5. fill tests/fixtures/{id}/vuln.rs and fixed.rs; the pair is the oracle");
+                    println!("  6. add the docs/RULES.md section below");
+                    println!("  7. cargo fmt --check; cargo clippy --all-targets -- -D warnings; cargo test");
+                    println!();
+                    println!("--- CATALOG entry ---");
+                    println!("{}", nearsc::scaffold::catalog_snippet(&id));
+                    println!("--- rules() registry line ---");
+                    println!("{}", nearsc::scaffold::registry_snippet(&id));
+                    println!("--- docs/RULES.md section ---");
+                    println!("{}", nearsc::scaffold::rules_doc_snippet(&id));
                     Ok(0)
                 }
-                None => anyhow::bail!(
-                    "unknown rule id: {}; valid ids: {}",
-                    id,
-                    CATALOG
-                        .iter()
-                        .map(|entry| entry.id)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            },
-        },
+                RulesCommand::List { format } => {
+                    if format == "json" {
+                        println!("{}", serde_json::to_string_pretty(&CATALOG)?);
+                    } else {
+                        for entry in CATALOG {
+                            println!(
+                                "{:<8} {:<8} {:<9} {:<18} {}",
+                                entry.id,
+                                entry.severity.as_str(),
+                                entry.confidence.as_str(),
+                                entry.status,
+                                entry.title
+                            );
+                        }
+                    }
+                    Ok(0)
+                }
+                RulesCommand::Show { id } => match CATALOG.iter().find(|entry| entry.id == id) {
+                    Some(entry) => {
+                        println!("id:         {}", entry.id);
+                        println!("title:      {}", entry.title);
+                        println!("severity:   {}", entry.severity.as_str());
+                        println!("confidence: {}", entry.confidence.as_str());
+                        println!("status:     {}", entry.status);
+                        match entry.matcher {
+                            Some(matcher) => println!("matcher:    {matcher}"),
+                            None => println!("matcher:    (planned)"),
+                        }
+                        println!("refs:");
+                        for r in entry.refs {
+                            println!("  - {r}");
+                        }
+                        println!("detection prose: docs/RULES.md");
+                        Ok(0)
+                    }
+                    None => anyhow::bail!(
+                        "unknown rule id: {}; valid ids: {}",
+                        id,
+                        CATALOG
+                            .iter()
+                            .map(|entry| entry.id)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                },
+            }
+        }
         Command::KbIndex => {
             let data_dir = nearsc::kb::repo_data_dir();
             let has_kb_dir = ["patterns", "audits", "postmortems"]

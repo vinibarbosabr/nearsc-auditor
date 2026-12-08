@@ -363,6 +363,55 @@ fn rules_show_prints_entry_and_unknown_id_fails() {
         .stderr(contains("unknown rule id"));
 }
 
+/// `rules new` scaffolds the four files and prints the registration snippets;
+/// a second run refuses to overwrite.
+#[test]
+fn rules_new_scaffolds_into_out_dir_and_refuses_clobber() {
+    let dir = tempfile::tempdir().unwrap();
+    nearsc()
+        .args(["rules", "new", "NS099", "--out"])
+        .arg(dir.path())
+        .assert()
+        .success()
+        .stdout(contains("scaffolded ns099"))
+        .stdout(contains("--- CATALOG entry ---"))
+        .stdout(contains(
+            "next steps (manual; the scaffold never edits existing files):",
+        ));
+    assert!(dir
+        .path()
+        .join("crates/nearsc/src/rules/ns099.rs")
+        .is_file());
+    assert!(dir.path().join("tests/fixtures/ns099/vuln.rs").is_file());
+    assert!(dir.path().join("crates/nearsc/tests/ns099.rs").is_file());
+    nearsc()
+        .args(["rules", "new", "NS099", "--out"])
+        .arg(dir.path())
+        .assert()
+        .failure()
+        .stderr(contains("refusing to overwrite"));
+}
+
+/// Bad ids fail loudly with exit 2 (missing path semantics unknown at parse).
+#[test]
+fn rules_new_rejects_bad_ids() {
+    nearsc()
+        .args(["rules", "new", "NS14"])
+        .assert()
+        .code(2)
+        .stderr(contains("rule id must be NS + three digits"));
+    nearsc()
+        .args(["rules", "new", "rules"])
+        .assert()
+        .code(2)
+        .stderr(contains("rule id must be NS + three digits"));
+    nearsc()
+        .args(["rules", "new", "NS002"])
+        .assert()
+        .code(2)
+        .stderr(contains("already in the catalog"));
+}
+
 /// SARIF output parses and its shape matches plan section 5: driver rules,
 /// one result per finding, level mapping, relative artifact uri.
 #[test]
