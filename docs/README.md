@@ -1,6 +1,6 @@
 # nearsc docs
 
-> **Status:** design documentation for nearsc v0.1, built during the NEAR Hackathon 2026. Shipped as of the `v0.1.2` tag (2026-11-12); anything still marked **planned** is not shipped. If this page and the code disagree, the code wins; open an issue.
+> **Status:** design documentation for nearsc v0.1. Shipped as of the `v0.1.2` tag (2026-11-12); anything still marked **planned** is not shipped. If this page and the code disagree, the code wins; open an issue.
 
 nearsc is a security auditing toolkit for NEAR smart contracts: a deterministic scanner, an agent-facing MCP server, and a knowledge base of real NEAR audit precedent.
 
@@ -37,4 +37,4 @@ nearsc is a security auditing toolkit for NEAR smart contracts: a deterministic 
 - **Planned vs shipped:** every doc states its status. Commands are only written as shipped after they run in CI or a recorded demo.
 - **Sources:** security claims link to NEAR docs or public reports with a retrieval date. No unsourced claims.
 - **Corrections:** open an issue with the doc name and the claim. Corrections are welcome and credited.
-- **Built with thecoding:** nearsc was engineered with AI coding agents (OpenCode). The pre-hackathon prompt-stack version (tagged `pre-hackathon`) is the baseline; everything above it is the v0.1 rewrite.
+- **Built with thecoding:** nearsc was engineered with AI coding agents (OpenCode). The original prompt-stack version (tagged `pre-hackathon`) is the baseline; everything above it is the v0.1 rewrite.

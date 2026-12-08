@@ -1,8 +1,8 @@
 # Roadmap
 
-> **Status:** direction document (2026-11-09, updated 2026-11-16). Dates are targets, not commitments. v0.1 shipped during the NEAR Hackathon 2026 window (crates.io packaging landed with `v0.1.0` on Nov 13; v0.1.2 is the submitted release, pinned at the `hackathon-submission` tag). The v0.2.0 milestone (issues #81-#90, opened 2026-11-16) covers the scan hardening campaign and the KB catalogue expansion; the analysis-lift items are v0.2.x follow-ups, not part of the December milestone.
+> **Status:** direction document (2026-11-09, updated 2026-11-16). Dates are targets, not commitments. v0.1 shipped November 2026 (crates.io packaging landed with `v0.1.0` on Nov 13; `v0.1.2` is the current release). The v0.2.0 milestone (issues #81-#90, opened 2026-11-16) covers the scan hardening campaign and the KB catalogue expansion; the analysis-lift items are v0.2.x follow-ups, not part of the December milestone.
 
-## v0.1: hackathon release (Nov 2026)
+## v0.1: first release (Nov 2026)
 
 - 12 NEAR-specific rules with fixture pairs (13 with NS013, added in the v0.1.2 hardening pass).
 - CLI: text, JSON, SARIF, single-file HTML reports.
@@ -81,7 +81,4 @@ changes the v0.2.0 scope above; each note is a candidate for a future milestone.
   three things: proven precision numbers from the #81 campaign, a stable rule-versioning
   story (rule ids frozen so SARIF consumers can fingerprint), and a conformance tier.
   Do not schedule v1 until the hardening campaign produces real precision data.
-
-Judged notes: the NEAR Hackathon 2026 landscape scan (vault-only, competitive intel) is
-deliberately not cited in public docs per that scan's own guidance.
 
