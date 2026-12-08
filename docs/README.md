@@ -12,7 +12,7 @@ nearsc is a security auditing toolkit for NEAR smart contracts: a deterministic 
 | Builder scanning a contract | [DEMO.md](DEMO.md), then [RULES.md](RULES.md) |
 | Agent / MCP user | [MCP.md](MCP.md), then [SECURITY.md](SECURITY.md) |
 | Security researcher | [RULES.md](RULES.md), then [FALSE-POSITIVES.md](FALSE-POSITIVES.md) and [KNOWLEDGE-BASE.md](KNOWLEDGE-BASE.md) |
-| Contributor | [CONTRIBUTING.md](CONTRIBUTING.md), then [FALSE-POSITIVES.md](FALSE-POSITIVES.md) and [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Contributor | [CONTRIBUTING.md](CONTRIBUTING.md), then [RULE-AUTHORING.md](RULE-AUTHORING.md), then [FALSE-POSITIVES.md](FALSE-POSITIVES.md) and [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Comparing tools | [COMPARISON.md](COMPARISON.md) |
 
 ## Index
@@ -22,6 +22,7 @@ nearsc is a security auditing toolkit for NEAR smart contracts: a deterministic 
 | [VISION.md](VISION.md) | What problem, for whom, why now, what it is not |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the engine, MCP server, and KB fit together |
 | [RULES.md](RULES.md) | The 13 rules: what, why, detection, false positives, **status per rule** |
+| [RULE-AUTHORING.md](RULE-AUTHORING.md) | Write a rule end to end: scaffold, matcher, fixtures, PR |
 | [FALSE-POSITIVES.md](FALSE-POSITIVES.md) | How false positives are classified, disclosed, and fixed; the safety bar for matcher changes |
 | [MCP.md](MCP.md) | Tool contracts, install per harness, safety model |
 | [KNOWLEDGE-BASE.md](KNOWLEDGE-BASE.md) | KB schema, sourcing rules, confidence labels |

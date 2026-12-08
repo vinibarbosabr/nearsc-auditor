@@ -25,7 +25,9 @@ CI runs the same three commands plus a dogfood scan of `examples/vulnerable-cont
 
 ## Add a rule
 
-1. **Pick the next id.** `NS0xx`, sequential. Check the `CATALOG` table for collisions.
+The full loop, with the scaffold and the safety bar, is [RULE-AUTHORING.md](RULE-AUTHORING.md). Short version:
+
+1. **Pick the next id.** `NS0xx`, sequential. Check the `CATALOG` table for collisions. `cargo run -p nearsc -- rules new <NSxxx> --out .` scaffolds the matcher stub, the fixture pair, and the per-rule test, and prints the registration snippets.
 2. **Add a catalog entry** in `crates/nearsc/src/rules/mod.rs`: id, title, severity, confidence, refs, matcher. Then write the matcher in the same tree. **Status:** shipped; the `CATALOG` table is the source of truth and the parity test keeps it in sync with the registered matchers.
 3. **Implement the matcher.** `crates/nearsc/src/rules/ns0xx.rs`, registered in the registry. Pure function over `FileContext`, no I/O, no network.
 4. **Add fixtures.** `tests/fixtures/NS0xx/vuln.rs` must emit exactly that rule id; `fixed.rs` must emit nothing.
