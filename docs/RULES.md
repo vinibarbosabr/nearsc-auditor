@@ -306,4 +306,4 @@ Rule-to-fix mapping measured on that scan: NS012 lost 4 (ABI gate on `update_act
 
 ## Adding a rule
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Rules without a fixture pair and a `fixed` snippet are not accepted.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [RULE-AUTHORING.md](RULE-AUTHORING.md); `nearsc rules new <NSxxx> --out .` scaffolds the set. Rules without a fixture pair and a `fixed` snippet are not accepted.
