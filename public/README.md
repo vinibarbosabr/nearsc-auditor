@@ -9,7 +9,7 @@ Static assets shipped with the repository README.
 | File | `logo.png` (1180x787, PNG) |
 | Mark | Hexagonal "N" seal, NEAR brand green (#00EC97) |
 | Author | Vini B (@vinibarbosabr) |
-| Created | 2026-11-10, during the NEAR Hackathon 2026 window |
+| Created | 2026-11-10 |
 | Creation method | AI-generated with Grok Imagine (x.ai), directed by the author; added in commit `f9aaa3a` |
 | License | MIT, same as the repository |
 

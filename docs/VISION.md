@@ -1,6 +1,6 @@
 # Vision: the security layer for NEAR builders and their agents
 
-> **Status:** design document (2026-11-09, updated 2026-11-12). Nearsc v0.1 shipped during the NEAR Hackathon 2026; see the root README for shipped status.
+> **Status:** design document (2026-11-09, updated 2026-11-12). Nearsc v0.1 shipped November 2026; see the root README for shipped status.
 
 ## The problem
 
@@ -39,7 +39,7 @@ Three layers, one binary each:
 
 ## Why now
 
-- AI agents are getting wallets. The hackathon theme, "money with a mind of its own", only works if agents can verify what they interact with.
+- AI agents are getting wallets. "Money with a mind of its own" only works if agents can verify what they interact with.
 - The NEAR ecosystem has no open, NEAR-native static analyzer. General tools (clippy, cargo-audit, semgrep) do not model async promises, storage staking, or NEP standards.
 - The audit market is manual and expensive; a deterministic first pass raises the floor for every team.
 

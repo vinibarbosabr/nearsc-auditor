@@ -177,7 +177,7 @@ Pipeline: walk `*.rs` → `syn::parse_file` → per-file context (fns, attrs, tr
 
 ## History
 
-v0.1 was built during the NEAR Hackathon 2026 (Nov 9-14; not a finalist). The [`pre-hackathon`](https://github.com/vinibarbosabr/nearsc-auditor/tree/pre-hackathon) tag marks the v1 prompt-stack baseline (June-July 2026); the [`hackathon-submission`](https://github.com/vinibarbosabr/nearsc-auditor/tree/hackathon-submission) tag marks the exact submitted state. The v1 prompt stack is preserved under [`legacy/`](legacy/).
+nearsc v0.1 was built November 9-14, 2026. The [`pre-hackathon`](https://github.com/vinibarbosabr/nearsc-auditor/tree/pre-hackathon) tag preserves the v1 prompt-stack baseline (June-July 2026) and [`v0.1.2`](https://github.com/vinibarbosabr/nearsc-auditor/tree/v0.1.2) pins the current release; the v1 prompt stack lives under [`legacy/`](legacy/).
 
 Process: built with agent-assisted audits; findings and their fixes are tracked as issues labeled [audit-finding](https://github.com/vinibarbosabr/nearsc-auditor/issues?q=label%3Aaudit-finding). How false positives are handled — classify, disclose, fix conservatively, never trade recall for quiet output — is codified in [docs/FALSE-POSITIVES.md](docs/FALSE-POSITIVES.md); community FP reports use the false-positive issue template.
 
@@ -192,4 +192,4 @@ model and limits: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## License, contributing, roadmap
 
-MIT. See [LICENSE](LICENSE). Contributions: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) (add a rule, add a KB entry, dev setup). What's next: [docs/ROADMAP.md](docs/ROADMAP.md). The v1 prompt stack is preserved under [`legacy/`](legacy/).
+MIT. See [LICENSE](LICENSE). Contributions: [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) (add a rule, add a KB entry, dev setup). Issue templates exist for rule proposals, KB entries, and false-positive reports. What's next: [docs/ROADMAP.md](docs/ROADMAP.md). The v1 prompt stack is preserved under [`legacy/`](legacy/).
